@@ -3665,7 +3665,7 @@
 					"type": "boolean"
 				},
 				"pid": {
-					"const": "com.liferay.portal.search.elasticsearch8.configuration.DeepPaginationConfiguration",
+					"const": "com.liferay.portal.search.elasticsearch9.configuration.DeepPaginationConfiguration",
 					"title": "Deep Pagination Configuration"
 				},
 				"pointInTimeKeepAliveSeconds": {
@@ -5548,7 +5548,7 @@
 				"com.liferay.portal.defaultpermissions.configuration.PortalDefaultPermissionsCompanyConfiguration",
 				"com.liferay.portal.remote.cors.configuration.PortalCORSConfiguration",
 				"com.liferay.portal.search.configuration.SemanticSearchConfiguration",
-				"com.liferay.portal.search.elasticsearch8.configuration.DeepPaginationConfiguration",
+				"com.liferay.portal.search.elasticsearch9.configuration.DeepPaginationConfiguration",
 				"com.liferay.portal.search.internal.configuration.SiteActivityAsahConfiguration",
 				"com.liferay.portal.search.internal.configuration.UserActivityAsahConfiguration",
 				"com.liferay.portal.search.opensearch2.configuration.DeepPaginationConfiguration",

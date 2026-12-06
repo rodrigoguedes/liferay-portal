@@ -10,10 +10,10 @@ tests:
                     path: data["com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config"]
                     pattern: networkHostAddresses=\["\$\[env:SEARCH_URL\]"\]
             -   matchRegex:
-                    path: data["com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config"]
+                    path: data["com.liferay.portal.search.elasticsearch9.configuration.ElasticsearchConfiguration.config"]
                     pattern: password="\$\[env:SEARCH_PASSWORD\]"
             -   matchRegex:
-                    path: data["com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config"]
+                    path: data["com.liferay.portal.search.elasticsearch9.configuration.ElasticsearchConfiguration.config"]
                     pattern: username="\$\[env:SEARCH_USERNAME\]"
         it: Points both Elasticsearch configurations at the search connection details
     -   asserts:
@@ -29,6 +29,6 @@ tests:
                     path: data["com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config"]
                     pattern: httpSSLEnabled=B"false"
             -   matchRegex:
-                    path: data["com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config"]
+                    path: data["com.liferay.portal.search.elasticsearch9.configuration.ElasticsearchConfiguration.config"]
                     pattern: httpSSLEnabled=B"false"
         it: Talks to the in cluster Elasticsearch over plain HTTP
