@@ -381,7 +381,7 @@ public class ElasticsearchSearchEngine
 
 				_log.warn(
 					StringBundler.concat(
-						"Connecting to Elasticsearch 7 nodes is now ",
+						"Connecting to Elasticsearch 8 nodes is now ",
 						"deprecated. Upgrade the Elasticsearch nodes ",
 						"corresponding to the following connection IDs: ", sb,
 						"."));
@@ -554,7 +554,7 @@ public class ElasticsearchSearchEngine
 				elasticsearchCatClient.repositories();
 
 			List<RepositoriesRecord> repositoriesRecords =
-				repositoriesResponse.valueBody();
+				repositoriesResponse.repositories();
 
 			for (RepositoriesRecord repositoriesRecord : repositoriesRecords) {
 				if (Objects.equals(

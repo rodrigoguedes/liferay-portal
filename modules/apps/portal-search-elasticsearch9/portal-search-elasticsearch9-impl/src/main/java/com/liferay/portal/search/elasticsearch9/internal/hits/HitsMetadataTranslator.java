@@ -94,7 +94,9 @@ public class HitsMetadataTranslator {
 		).id(
 			hit.id()
 		).matchedQueries(
-			ArrayUtil.toStringArray(hit.matchedQueries())
+			ArrayUtil.toStringArray(
+				hit.matchedQueries(
+				).keySet())
 		).score(
 			ConversionUtil.toFloat(hit.score(), 0.0F)
 		).sortValues(

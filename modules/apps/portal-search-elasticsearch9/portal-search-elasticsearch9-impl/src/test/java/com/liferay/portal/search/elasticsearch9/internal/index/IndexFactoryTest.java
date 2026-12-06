@@ -791,7 +791,7 @@ public class IndexFactoryTest {
 					getMappingRequest -> getMappingRequest.index(
 						_indexFactoryFixture.getIndexName())));
 
-		Map<String, IndexMappingRecord> result = getMappingResponse.result();
+		Map<String, IndexMappingRecord> result = getMappingResponse.mappings();
 
 		IndexMappingRecord indexMappingRecord = result.get(
 			_indexFactoryFixture.getIndexName());
