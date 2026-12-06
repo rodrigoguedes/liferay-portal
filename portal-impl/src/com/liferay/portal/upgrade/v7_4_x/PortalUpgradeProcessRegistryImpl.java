@@ -875,6 +875,12 @@ public class PortalUpgradeProcessRegistryImpl
 				"Layout", "name", "TEXT null"),
 			UpgradeProcessFactory.alterColumnType(
 				"Role_", "title", "TEXT null"));
+
+		upgradeVersionTreeMap.put(
+			new Version(39, 3, 2),
+			UpgradeModulesFactory.create(
+				new String[] {"com.liferay.portal.search.elasticsearch9.impl"},
+				null));
 	}
 
 }
