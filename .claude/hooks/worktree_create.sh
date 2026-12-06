@@ -237,14 +237,14 @@ function _set_elasticsearch_ports {
 
 	mkdir -p "${configs_dir}"
 
-	local es_version=elasticsearch8
+	local es_version=elasticsearch9
 
 	if [[ -f ${configs_dir}/com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config ]]
 	then
 		es_version=elasticsearch7
-	elif [[ -f ${configs_dir}/com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config ]]
+	elif [[ -f ${configs_dir}/com.liferay.portal.search.elasticsearch9.configuration.ElasticsearchConfiguration.config ]]
 	then
-		es_version=elasticsearch8
+		es_version=elasticsearch9
 	fi
 
 	local file="${configs_dir}/com.liferay.portal.search.${es_version}.configuration.ElasticsearchConfiguration.config"
