@@ -13,15 +13,11 @@ import com.liferay.portal.kernel.upgrade.UpgradeStep;
 import com.liferay.portal.kernel.util.GetterUtil;
 import com.liferay.portal.kernel.util.HashMapDictionaryBuilder;
 import com.liferay.portal.search.elasticsearch9.configuration.ElasticsearchConfiguration;
-import com.liferay.portal.test.log.LogCapture;
-import com.liferay.portal.test.log.LogEntry;
-import com.liferay.portal.test.log.LoggerTestUtil;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.upgrade.registry.UpgradeStepRegistrator;
 
 import java.util.Dictionary;
-import java.util.List;
 import java.util.Objects;
 
 import org.junit.After;
@@ -53,41 +49,14 @@ public class ElasticsearchConfigurationUpgradeProcessTest {
 
 		_originalProperties = configuration.getProperties();
 
-		configuration.update(
-			HashMapDictionaryBuilder.putAll(
-				configuration.getProperties()
-			).put(
-				"clusterName", "alpha"
-			).put(
-				"discoveryZenPingUnicastHostsPort", "9300-9400"
-			).put(
-				"embeddedHttpPort", 9202
-			).put(
-				"operationMode", "REMOTE"
-			).put(
-				"restClientLoggerLevel", "ERROR"
-			).put(
-				"trackTotalHits", Boolean.TRUE
-			).build());
-
 		configuration = _getConfiguration(
 			_CLASS_NAME_ELASTICSEARCH_CONFIGURATION);
 
 		configuration.update(
-			HashMapDictionaryBuilder.putAll(
-				configuration.getProperties()
-			).put(
+			HashMapDictionaryBuilder.<String, Object>put(
 				"clusterName", "alpha"
 			).put(
-				"discoveryZenPingUnicastHostsPort", "9300-9400"
-			).put(
-				"embeddedHttpPort", 9202
-			).put(
-				"operationMode", "REMOTE"
-			).put(
-				"restClientLoggerLevel", "ERROR"
-			).put(
-				"trackTotalHits", Boolean.TRUE
+				"sidecarHttpPort", "9202"
 			).build());
 	}
 
@@ -96,6 +65,12 @@ public class ElasticsearchConfigurationUpgradeProcessTest {
 		Configuration configuration = _getConfiguration(
 			ElasticsearchConfiguration.class.getName());
 
+		if (_originalProperties == null) {
+			configuration.delete();
+
+			return;
+		}
+
 		configuration.update(_originalProperties);
 	}
 
@@ -103,40 +78,24 @@ public class ElasticsearchConfigurationUpgradeProcessTest {
 	public void testUpgrade() throws Exception {
 		UpgradeProcess upgradeProcess = _getUpgradeProcess();
 
-		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
-				_CLASS_NAME_UPGRADE_PROCESS, LoggerTestUtil.WARN)) {
-
-			upgradeProcess.upgrade();
-
-			List<LogEntry> logEntries = logCapture.getLogEntries();
-
-			LogEntry logEntry = logEntries.get(0);
-
-			String logEntryMessage = logEntry.getMessage();
-
-			Assert.assertTrue(
-				logEntryMessage.contains(
-					"Elasticsearch 7 configuration detected. Attempting to " +
-						"migrate properties to Elasticsearch 8."));
-		}
+		upgradeProcess.upgrade();
 
 		Configuration configuration = _getConfiguration(
+			_CLASS_NAME_ELASTICSEARCH_CONFIGURATION);
+
+		Assert.assertNull(configuration.getProperties());
+
+		configuration.delete();
+
+		configuration = _getConfiguration(
 			ElasticsearchConfiguration.class.getName());
 
 		Dictionary<String, Object> properties = configuration.getProperties();
 
 		Assert.assertEquals(
 			"alpha", GetterUtil.getString(properties.get("clusterName")));
-		Assert.assertNull(properties.get("discoveryZenPingUnicastHostsPort"));
-		Assert.assertNull(properties.get("embeddedHttpPort"));
-		Assert.assertNull(properties.get("operationMode"));
 		Assert.assertEquals(
-			Boolean.TRUE,
-			GetterUtil.getBoolean(properties.get("productionModeEnabled")));
-		Assert.assertNull(properties.get("restClientLoggerLevel"));
-		Assert.assertEquals(
-			9202, GetterUtil.getInteger(properties.get("sidecarHttpPort")));
-		Assert.assertNull(properties.get("trackTotalHits"));
+			"9202", GetterUtil.getString(properties.get("sidecarHttpPort")));
 	}
 
 	private Configuration _getConfiguration(String className) throws Exception {
@@ -166,7 +125,7 @@ public class ElasticsearchConfigurationUpgradeProcessTest {
 	}
 
 	private static final String _CLASS_NAME_ELASTICSEARCH_CONFIGURATION =
-		"com.liferay.portal.search.elasticsearch7.configuration." +
+		"com.liferay.portal.search.elasticsearch8.configuration." +
 			"ElasticsearchConfiguration";
 
 	private static final String _CLASS_NAME_UPGRADE_PROCESS =
