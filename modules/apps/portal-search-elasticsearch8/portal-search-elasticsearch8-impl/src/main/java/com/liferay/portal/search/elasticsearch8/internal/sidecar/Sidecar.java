@@ -7,18 +7,24 @@ package com.liferay.portal.search.elasticsearch8.internal.sidecar;
 
 import com.liferay.petra.concurrent.FutureListener;
 import com.liferay.petra.concurrent.NoticeableFuture;
+import com.liferay.petra.function.transform.TransformUtil;
 import com.liferay.petra.io.Serializer;
+import com.liferay.petra.process.LoggingOutputProcessor;
 import com.liferay.petra.process.ProcessChannel;
 import com.liferay.petra.process.ProcessConfig;
+import com.liferay.petra.process.ProcessException;
 import com.liferay.petra.process.ProcessExecutor;
+import com.liferay.petra.process.ProcessUtil;
 import com.liferay.petra.string.StringBundler;
 import com.liferay.petra.string.StringPool;
 import com.liferay.portal.kernel.log.Log;
 import com.liferay.portal.kernel.log.LogFactoryUtil;
 import com.liferay.portal.kernel.util.HashMapBuilder;
+import com.liferay.portal.kernel.util.ListUtil;
 import com.liferay.portal.kernel.util.OSDetector;
 import com.liferay.portal.kernel.util.ObjectValuePair;
 import com.liferay.portal.kernel.util.PropsValues;
+import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.util.SystemProperties;
 import com.liferay.portal.kernel.util.Validator;
 import com.liferay.portal.search.elasticsearch8.internal.configuration.ElasticsearchConfigurationWrapper;
@@ -39,17 +45,22 @@ import java.nio.ByteBuffer;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -71,6 +82,13 @@ public class Sidecar {
 		_sidecarProcessFile = sidecarProcessFile;
 		_sidecarWorkPath = sidecarWorkPath;
 
+		_classListPath = sidecarHomePath.resolve("sidecar.classlist");
+		_dumpClassListPath = sidecarHomePath.resolve("sidecar.classlist.tmp");
+		_dumpSharedArchivePath = sidecarHomePath.resolve("sidecar.jsa.tmp");
+		_sharedArchiveFingerprintPath = sidecarHomePath.resolve(
+			"sidecar.jsa.fingerprint");
+		_sharedArchivePath = sidecarHomePath.resolve("sidecar.jsa");
+		_sidecarLibPath = sidecarHomePath.resolve("lib");
 		_sidecarTempPath = Path.of(
 			SystemProperties.get(SystemProperties.TMP_DIR), "sidecar");
 	}
@@ -222,6 +240,8 @@ public class Sidecar {
 		_address = address;
 		_processChannel = processChannel;
 		_restartFutureListener = futureListener;
+
+		_dumpSharedArchive(bootstrapClassPath);
 	}
 
 	public void stop() {
@@ -260,6 +280,12 @@ public class Sidecar {
 			}
 
 			_processChannel = null;
+		}
+
+		if (_sharedArchiveNoticeableFuture != null) {
+			_sharedArchiveNoticeableFuture.cancel(true);
+
+			_sharedArchiveNoticeableFuture = null;
 		}
 
 		PathUtil.deleteDir(_sidecarTempPath);
@@ -314,10 +340,85 @@ public class Sidecar {
 		).setEnvironment(
 			environment
 		).setJavaExecutable(
-			System.getProperty("java.home") + "/bin/java"
+			_getJavaExecutable()
 		).setRuntimeClassPath(
 			runtimeClassPath
 		).build();
+	}
+
+	private void _deleteDumpFiles() {
+		try {
+			Files.deleteIfExists(_dumpClassListPath);
+			Files.deleteIfExists(_dumpSharedArchivePath);
+		}
+		catch (IOException ioException) {
+			if (_log.isDebugEnabled()) {
+				_log.debug(ioException);
+			}
+		}
+	}
+
+	private void _dumpSharedArchive(String bootstrapClassPath) {
+		if (!Files.exists(_classListPath)) {
+			return;
+		}
+
+		try {
+			String sharedArchiveFingerprint = _getSharedArchiveFingerprint(
+				bootstrapClassPath);
+
+			if (!_isSharedArchiveStale(sharedArchiveFingerprint)) {
+				return;
+			}
+
+			List<String> lines = Files.readAllLines(_classListPath);
+
+			if (!lines.isEmpty()) {
+				lines.removeLast();
+			}
+
+			lines.removeIf(
+				line -> line.length() >= _CLASS_LIST_LINE_LENGTH_LIMIT);
+
+			Files.write(_dumpClassListPath, lines);
+
+			List<String> arguments = new ArrayList<>();
+
+			if (!OSDetector.isWindows()) {
+				arguments.add("nice");
+				arguments.add("-n");
+				arguments.add("19");
+			}
+
+			arguments.add(_getJavaExecutable());
+			arguments.add("-cp");
+			arguments.add(bootstrapClassPath);
+			arguments.addAll(_getModuleArguments());
+			arguments.add("-Xshare:dump");
+			arguments.add("-XX:SharedArchiveFile=" + _dumpSharedArchivePath);
+			arguments.add("-XX:SharedClassListFile=" + _dumpClassListPath);
+
+			Queue<String> outputLines = new ConcurrentLinkedQueue<>();
+
+			_sharedArchiveNoticeableFuture = ProcessUtil.execute(
+				new LoggingOutputProcessor(
+					(stdErr, line) -> outputLines.add(line)),
+				arguments);
+
+			_sharedArchiveNoticeableFuture.addFutureListener(
+				future -> _moveSharedArchive(
+					future, outputLines, sharedArchiveFingerprint));
+		}
+		catch (IOException | ProcessException exception) {
+			if (_log.isWarnEnabled()) {
+				_log.warn(
+					"Unable to create the sidecar Elasticsearch class data " +
+						"sharing archive " + _sharedArchivePath,
+					exception);
+			}
+
+			_deleteDumpFiles();
+		}
 	}
 
 	private boolean _fileNameContains(Path path, String s) {
@@ -328,7 +429,7 @@ public class Sidecar {
 
 	private String _getBootstrapClassPath() {
 		return _createClasspath(
-			Paths.get(PropsValues.LIFERAY_SHIELDED_CONTAINER_LIB_PORTAL_DIR),
+			Path.of(PropsValues.LIFERAY_SHIELDED_CONTAINER_LIB_PORTAL_DIR),
 			path -> _fileNameContains(path, "petra"));
 	}
 
@@ -385,25 +486,15 @@ public class Sidecar {
 		}
 
 		arguments.add("-Djava.io.tmpdir=" + _sidecarTempPath.toAbsolutePath());
-		arguments.add("--enable-native-access=ALL-UNNAMED");
-		arguments.add(
-			"--enable-native-access=org.elasticsearch.nativeaccess," +
-				"org.apache.lucene.core");
 
 		if (OSDetector.isLinux()) {
 			arguments.add("-XX:-UseContainerSupport");
 		}
 
-		// Modules
+		arguments.addAll(_getModuleArguments());
 
-		arguments.add("--add-modules=jdk.incubator.vector");
-		arguments.add("--add-modules=jdk.management.agent");
-		arguments.add("--add-modules=jdk.net");
-		arguments.add("--add-modules=ALL-MODULE-PATH");
-		arguments.add(
-			"--add-opens=org.elasticsearch.server/org.elasticsearch." +
-				"bootstrap=ALL-UNNAMED");
-		arguments.add("--module-path=" + _sidecarHomePath.resolve("lib"));
+		arguments.add("-XX:DumpLoadedClassList=" + _classListPath);
+		arguments.add("-XX:SharedArchiveFile=" + _sharedArchivePath);
 
 		// Apply agent to load modified classes
 
@@ -427,6 +518,23 @@ public class Sidecar {
 		arguments.add("-javaagent:" + agentPath);
 
 		return arguments;
+	}
+
+	private String _getJavaExecutable() {
+		return System.getProperty("java.home") + "/bin/java";
+	}
+
+	private List<String> _getModuleArguments() {
+		return ListUtil.fromArray(
+			"--add-modules=ALL-MODULE-PATH",
+			"--add-modules=jdk.incubator.vector",
+			"--add-modules=jdk.management.agent", "--add-modules=jdk.net",
+			"--add-opens=org.elasticsearch.server/org.elasticsearch." +
+				"bootstrap=ALL-UNNAMED",
+			"--enable-native-access=ALL-UNNAMED",
+			"--enable-native-access=org.elasticsearch.nativeaccess," +
+				"org.apache.lucene.core",
+			"--module-path=" + _sidecarLibPath);
 	}
 
 	private String _getNodeName() {
@@ -535,6 +643,46 @@ public class Sidecar {
 		return String.valueOf(settingsHelper.getSettingsJSONObject());
 	}
 
+	private String _getSharedArchiveFingerprint(String bootstrapClassPath)
+		throws IOException {
+
+		List<Path> paths = TransformUtil.transformToList(
+			StringUtil.split(bootstrapClassPath, File.pathSeparatorChar),
+			pathString -> Path.of(pathString));
+
+		paths.add(Path.of(System.getProperty("java.home"), "lib", "modules"));
+
+		try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(
+				_sidecarLibPath)) {
+
+			directoryStream.forEach(paths::add);
+		}
+
+		Collections.sort(paths);
+
+		StringBundler sb = new StringBundler((paths.size() * 6) + 2);
+
+		sb.append(System.getProperty("java.vm.version"));
+		sb.append(StringPool.NEW_LINE);
+
+		for (Path path : paths) {
+			if (!Files.exists(path)) {
+				continue;
+			}
+
+			FileTime fileTime = Files.getLastModifiedTime(path);
+
+			sb.append(path);
+			sb.append(StringPool.SPACE);
+			sb.append(Files.size(path));
+			sb.append(StringPool.SPACE);
+			sb.append(fileTime.toMillis());
+			sb.append(StringPool.NEW_LINE);
+		}
+
+		return sb.toString();
+	}
+
 	private String _getSidecarVersion() {
 		return ResourceUtil.getResourceAsString(
 			getClass(), SidecarConstants.SIDECAR_VERSION_FILE_NAME);
@@ -589,6 +737,69 @@ public class Sidecar {
 		}
 	}
 
+	private boolean _isSharedArchiveStale(String sharedArchiveFingerprint)
+		throws IOException {
+
+		if (!Files.exists(_sharedArchivePath) ||
+			!Files.exists(_sharedArchiveFingerprintPath)) {
+
+			return true;
+		}
+
+		return !sharedArchiveFingerprint.equals(
+			Files.readString(_sharedArchiveFingerprintPath));
+	}
+
+	private void _moveSharedArchive(
+		Future<Map.Entry<Void, Void>> future, Queue<String> outputLines,
+		String sharedArchiveFingerprint) {
+
+		try {
+			if (future.isCancelled()) {
+				return;
+			}
+
+			future.get();
+
+			File sharedArchiveFile = _sharedArchivePath.toFile();
+
+			// The JVM creates the archive as read-only, and Windows does not
+			// allow Files.move to replace a read-only file
+
+			sharedArchiveFile.setWritable(true);
+
+			Files.move(
+				_dumpSharedArchivePath, _sharedArchivePath,
+				StandardCopyOption.REPLACE_EXISTING);
+
+			Files.writeString(
+				_sharedArchiveFingerprintPath, sharedArchiveFingerprint);
+		}
+		catch (ExecutionException executionException) {
+			if (_log.isWarnEnabled()) {
+				_log.warn(
+					StringBundler.concat(
+						"Unable to create the sidecar Elasticsearch class ",
+						"data sharing archive ", _sharedArchivePath, ": ",
+						StringUtil.merge(outputLines, StringPool.NEW_LINE)),
+					executionException);
+			}
+		}
+		catch (Exception exception) {
+			if (_log.isWarnEnabled()) {
+				_log.warn(
+					"Unable to move the sidecar Elasticsearch class data " +
+						"sharing archive to " + _sharedArchivePath,
+					exception);
+			}
+		}
+		finally {
+			_deleteDumpFiles();
+		}
+	}
+
+	private static final int _CLASS_LIST_LINE_LENGTH_LIMIT = 4096;
+
 	private static final String _DEFAULT_MODULES_FOLDER_NAME = "modules";
 
 	private static final String _SIDECAR_MODULES_FOLDER_NAME =
@@ -597,12 +808,20 @@ public class Sidecar {
 	private static final Log _log = LogFactoryUtil.getLog(Sidecar.class);
 
 	private String _address;
+	private final Path _classListPath;
+	private final Path _dumpClassListPath;
+	private final Path _dumpSharedArchivePath;
 	private final ElasticsearchConfigurationWrapper
 		_elasticsearchConfigurationWrapper;
 	private ProcessChannel<Serializable> _processChannel;
 	private final ProcessExecutor _processExecutor;
 	private FutureListener<Serializable> _restartFutureListener;
+	private final Path _sharedArchiveFingerprintPath;
+	private NoticeableFuture<Map.Entry<Void, Void>>
+		_sharedArchiveNoticeableFuture;
+	private final Path _sharedArchivePath;
 	private final Path _sidecarHomePath;
+	private final Path _sidecarLibPath;
 	private SidecarManager _sidecarManager;
 	private final File _sidecarProcessFile;
 	private final Path _sidecarTempPath;
