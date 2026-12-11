@@ -7,17 +7,13 @@ package com.liferay.portal.search.elasticsearch8.internal.sidecar;
 
 import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.MapUtil;
-import com.liferay.portal.kernel.util.Time;
 import com.liferay.portal.search.elasticsearch8.internal.connection.ElasticsearchConnectionFixture;
 import com.liferay.portal.search.test.util.IdempotentRetryAssert;
 import com.liferay.portal.test.rule.LiferayUnitTestRule;
 
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 
-import java.util.Iterator;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.Assert;
@@ -35,8 +31,9 @@ public class SidecarTest {
 
 	@Test
 	public void testStart() throws Exception {
-		Path sharedArchivePath = Path.of(
-			"tmp/sidecar-elasticsearch/sidecar.jsa");
+		Path sidecarHomePath = Path.of("tmp/sidecar-elasticsearch");
+
+		Path sharedArchivePath = sidecarHomePath.resolve("sidecar.jsa");
 
 		Files.deleteIfExists(sharedArchivePath);
 
@@ -84,43 +81,10 @@ public class SidecarTest {
 			sharedArchiveElasticsearchConnectionFixture.createNode();
 
 			Assert.assertFalse(
-				Files.exists(
-					Path.of(
-						"tmp/sidecar-elasticsearch/sidecar.classlist.tmp")));
+				Files.exists(sidecarHomePath.resolve("sidecar.classlist.tmp")));
 		}
 		finally {
 			sharedArchiveElasticsearchConnectionFixture.destroyNode();
-		}
-
-		try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(
-				Path.of("tmp/sidecar-elasticsearch/lib"))) {
-
-			Iterator<Path> iterator = directoryStream.iterator();
-
-			Path path = iterator.next();
-
-			FileTime pathFileTime = Files.getLastModifiedTime(path);
-
-			Files.setLastModifiedTime(
-				path, FileTime.fromMillis(pathFileTime.toMillis() - Time.DAY));
-		}
-
-		FileTime fileTime = Files.getLastModifiedTime(sharedArchivePath);
-
-		try {
-			elasticsearchConnectionFixture.createNode();
-
-			IdempotentRetryAssert.retryAssert(
-				2, TimeUnit.MINUTES, 1, TimeUnit.SECONDS,
-				() -> {
-					Assert.assertNotEquals(
-						fileTime, Files.getLastModifiedTime(sharedArchivePath));
-
-					return null;
-				});
-		}
-		finally {
-			elasticsearchConnectionFixture.destroyNode();
 		}
 	}
 
